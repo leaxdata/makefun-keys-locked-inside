@@ -3,6 +3,7 @@
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 SENTENCE = (
@@ -29,7 +30,25 @@ def main() -> None:
     if path.is_dir():
         raise IsADirectoryError(f"output path is a directory: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(SENTENCE + "\n", encoding="utf-8", newline="\n")
+
+    # Write atomically: a temporary file in the same directory, flushed
+    # to disk, then renamed over the destination, so a crash mid-write
+    # can never leave a truncated entry file behind.
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=".entry-", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="\n") as tmp:
+            tmp.write(SENTENCE + "\n")
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 if __name__ == "__main__":
